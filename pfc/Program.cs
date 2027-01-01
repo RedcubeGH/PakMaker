@@ -44,17 +44,18 @@ internal class Program
 
             try
             {
-                var (format, sizeX, _) = PakLookup.GetTextureInfo(args[1]);
+                var (format, sizeX, sizeY, mipCount) = PakLookup.GetTextureInfo(args[1]);
                 var tcFormat = TexconvFormatMap.Resolve(format, out var reason);
 
+                // Keep tcFormat last so cmd.exe's `for /f delims=|` never collapses empty middle tokens.
                 if (tcFormat is null)
                 {
-                    Console.WriteLine($"{format}|{sizeX}|");
+                    Console.WriteLine($"{format}|{sizeX}|{sizeY}|{mipCount}|");
                     Console.Error.WriteLine($"error: {reason}");
                     return 1;
                 }
 
-                Console.WriteLine($"{format}|{sizeX}|{tcFormat}");
+                Console.WriteLine($"{format}|{sizeX}|{sizeY}|{mipCount}|{tcFormat}");
                 return 0;
             }
             catch (Exception ex)
@@ -78,12 +79,12 @@ internal class Program
 
             try
             {
-                Console.WriteLine("exporting raw uasset from pak...");
-                var offset = PakLookup.ExportRawAndGetOffset(assetName, uassetPath);
-                Console.WriteLine($"offset: 0x{offset:X}");
+                Console.WriteLine("exporting raw uasset and reading mip layout from pak...");
+                var mips = PakLookup.ExportRawAndGetMips(assetName, uassetPath);
+                Console.WriteLine($"found {mips.Count} mip level(s)");
 
-                Console.WriteLine("patching uasset...");
-                HexPatcher.Patch(uassetPath, ddsPath, offset);
+                Console.WriteLine("patching all uasset mips...");
+                HexPatcher.Patch(uassetPath, ddsPath, mips);
 
                 Console.WriteLine("done");
                 return 0;

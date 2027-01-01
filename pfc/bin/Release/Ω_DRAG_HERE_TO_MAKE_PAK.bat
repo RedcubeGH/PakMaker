@@ -1,11 +1,13 @@
 @echo off
 :: author: Redcube
 setlocal enabledelayedexpansion
+cd /d "%~dp0"
 
 set "PFC_EXE=%~dp0net10.0\pfc.exe"
 set "U4PAK_EXE=%~dp0net10.0\u4pak.exe"
 set "TEXCONV_EXE=%~dp0net10.0\texconv.exe"
 set "STAGING=%~dp0mod_staging"
+set "WORKDIR=%TEMP%\pakmaker_work"
 set "PAKDIR=%~dp0pak"
 set "PAKNAME=%~n1"
 set "SUFFIX=_p1000"
@@ -38,17 +40,24 @@ if not exist "%TEXCONV_EXE%" (
 )
 
 if exist "%STAGING%" rd "%STAGING%" /s /q
+if exist "%WORKDIR%" rd "%WORKDIR%" /s /q
+mkdir "%WORKDIR%"
 
 if not exist "%CFG%" (
     type nul > "%CFG%"
 )
 
+set "PAKSPATH="
 set /p PAKSPATH=<"%CFG%"
+if defined PAKSPATH (
+    set "PAKSPATH=!PAKSPATH:"=!"
+    if "!PAKSPATH:~-1!"=="\" set "PAKSPATH=!PAKSPATH:~0,-1!"
+)
 
 if not defined PAKSPATH goto ASK
-if not exist "%PAKSPATH%" goto ASK
+if not exist "!PAKSPATH!" goto ASK
 
-for %%I in ("%PAKSPATH%") do (
+for %%I in ("!PAKSPATH!") do (
     if /I not "%%~nxI"=="Paks" goto ASK
 )
 
@@ -65,15 +74,20 @@ echo.
 :ASKLOOP
 set "PAKSPATH="
 set /p "PAKSPATH=> "
+if defined PAKSPATH (
+    set "PAKSPATH=!PAKSPATH:"=!"
+    if "!PAKSPATH:~-1!"=="\" set "PAKSPATH=!PAKSPATH:~0,-1!"
+)
 
-if not exist "%PAKSPATH%" (
+if not defined PAKSPATH goto ASKLOOP
+if not exist "!PAKSPATH!" (
     echo.
     echo That folder doesn't exist.
     echo.
     goto ASKLOOP
 )
 
-for %%I in ("%PAKSPATH%") do (
+for %%I in ("!PAKSPATH!") do (
     if /I not "%%~nxI"=="Paks" (
         echo.
         echo The selected folder must end in a folder named Paks.
@@ -82,7 +96,7 @@ for %%I in ("%PAKSPATH%") do (
     )
 )
 
-> "%CFG%" echo %PAKSPATH%
+> "%CFG%" echo !PAKSPATH!
 
 echo.
 echo Path saved to Path.cfg.
@@ -98,7 +112,10 @@ pause >nul
 
 for %%F in (%*) do call :process "%%~F"
 
+if exist "%WORKDIR%" rd "%WORKDIR%" /s /q
+
 if "%PAKROOT%"=="" (
+    if exist "%STAGING%" rd "%STAGING%" /s /q
     echo nothing got staged, no pak to build
     pause
     exit /b 1
@@ -116,8 +133,6 @@ cd /d "%~dp0"
 
 rd "%STAGING%" /s /q
 
-for %%F in (%*) do del "%%~dpF%%~nF.uasset" 2>nul
-
 if exist "%PAKDIR%\%PAKNAME%.pak" (
     move /y "%PAKDIR%\%PAKNAME%.pak" "%PAKDIR%\%PAKNAME%%SUFFIX%.pak" >nul
 )
@@ -126,6 +141,8 @@ echo.
 "%U4PAK_EXE%" list "%PAKDIR%\%PAKNAME%%SUFFIX%.pak"
 echo.
 "%U4PAK_EXE%" info "%PAKDIR%\%PAKNAME%%SUFFIX%.pak"
+echo.
+"%U4PAK_EXE%" test "%PAKDIR%\%PAKNAME%%SUFFIX%.pak"
 
 echo.
 echo -^> %PAKDIR%\%PAKNAME%%SUFFIX%.pak
@@ -136,11 +153,15 @@ exit /b 0
 :process
 set "INPUT=%~1"
 set "BASENAME=%~n1"
-set "OUTDIR=%~dp1"
-set "DDS_OUT=%OUTDIR%%BASENAME%.dds"
-set "UASSET=%OUTDIR%%BASENAME%.uasset"
+set "DDS_OUT=%WORKDIR%\%BASENAME%.dds"
+set "UASSET=%WORKDIR%\%BASENAME%.uasset"
+set "INFO_OUT=%WORKDIR%\pfc_info.txt"
+set "INFO_ERR=%WORKDIR%\pfc_info_err.txt"
+set "PATH_OUT=%WORKDIR%\pfc_path.txt"
 set "PIXFMT="
-set "TEXSIZE="
+set "TEXSIZEX="
+set "TEXSIZEY="
+set "MIPCOUNT="
 set "TCFMT="
 
 echo ============================================
@@ -148,26 +169,39 @@ echo converting: %~nx1
 echo input: %INPUT%
 echo.
 
-echo checking pak for pixel format / size / texconv format...
-"%PFC_EXE%" info "%BASENAME%" > "%TEMP%\pfc_info.txt" 2>"%TEMP%\pfc_info_err.txt"
+echo checking pak for pixel format / size / mips / texconv format...
+"%PFC_EXE%" info "%BASENAME%" > "%INFO_OUT%" 2>"%INFO_ERR%"
 set "INFOLINE="
-set /p INFOLINE= < "%TEMP%\pfc_info.txt"
+set /p INFOLINE= < "%INFO_OUT%"
 
 if not "!INFOLINE!"=="" (
-    for /f "tokens=1,2,3 delims=|" %%A in ("!INFOLINE!") do (
+    for /f "tokens=1,2,3,4,5 delims=|" %%A in ("!INFOLINE!") do (
         set "PIXFMT=%%A"
-        set "TEXSIZE=%%B"
-        set "TCFMT=%%C"
+        set "TEXSIZEX=%%B"
+        set "TEXSIZEY=%%C"
+        set "MIPCOUNT=%%D"
+        set "TCFMT=%%E"
     )
 )
 
 if not "!TCFMT!"=="" goto :run
 
+if not "!PIXFMT!"=="" (
+    findstr /C:"is not supported" "%INFO_ERR%" >nul 2>nul
+    if not errorlevel 1 (
+        type "%INFO_ERR%" 2>nul
+        echo skipping %BASENAME%.
+        goto :eof
+    )
+)
+
 if "!PIXFMT!"=="" (
-    echo could not look up %BASENAME% in your paks, pls select manually
+    echo could not look up %BASENAME% in your paks:
+    type "%INFO_ERR%" 2>nul
+    echo pls select format manually
 ) else (
     echo %PIXFMT% has no texconv mapping yet, pls select manually
-    type "%TEMP%\pfc_info_err.txt" 2>nul
+    type "%INFO_ERR%" 2>nul
 )
 
 echo.
@@ -194,18 +228,20 @@ echo invalid
 goto :ask
 
 :run
+if "!TEXSIZEY!"=="" set "TEXSIZEY=!TEXSIZEX!"
+set "MIPARG=0"
+if not "!MIPCOUNT!"=="" set "MIPARG=!MIPCOUNT!"
+
 echo using texconv format: !TCFMT!
-if not "!TEXSIZE!"=="" echo forcing size: !TEXSIZE!x!TEXSIZE!
+if not "!TEXSIZEX!"=="" echo forcing size: !TEXSIZEX!x!TEXSIZEY!
+echo mip levels: !MIPARG!
 echo running texconv...
 echo.
 
-set "OUTDIR_ARG=%OUTDIR%"
-if "!OUTDIR_ARG:~-1!"=="\" set "OUTDIR_ARG=!OUTDIR_ARG:~0,-1!"
-
-if "!TEXSIZE!"=="" (
-    "%TEXCONV_EXE%" -f !TCFMT! -m 0 -y -o "!OUTDIR_ARG!" "%INPUT%"
+if "!TEXSIZEX!"=="" (
+    "%TEXCONV_EXE%" -f !TCFMT! -m !MIPARG! -y -o "%WORKDIR%" "%INPUT%"
 ) else (
-    "%TEXCONV_EXE%" -f !TCFMT! -m 0 -y -w !TEXSIZE! -h !TEXSIZE! -o "!OUTDIR_ARG!" "%INPUT%"
+    "%TEXCONV_EXE%" -f !TCFMT! -m !MIPARG! -y -w !TEXSIZEX! -h !TEXSIZEY! -o "%WORKDIR%" "%INPUT%"
 )
 
 if errorlevel 1 (
@@ -222,7 +258,7 @@ echo.
 echo done -- %DDS_OUT%
 echo.
 
-echo exporting uasset and injecting...
+echo exporting uasset and patching all mips...
 echo.
 
 "%PFC_EXE%" inject "%BASENAME%" "%DDS_OUT%" "%UASSET%"
@@ -237,15 +273,16 @@ if not exist "%UASSET%" (
     goto :eof
 )
 
-del "%DDS_OUT%"
+del "%DDS_OUT%" 2>nul
 
 echo.
 echo done -- %UASSET%
 echo.
 
 echo looking up in-game path...
-"%PFC_EXE%" path "%BASENAME%" > "%TEMP%\pfc_path.txt" 2>nul
-set /p ASSETPATH= < "%TEMP%\pfc_path.txt"
+"%PFC_EXE%" path "%BASENAME%" > "%PATH_OUT%" 2>nul
+set "ASSETPATH="
+set /p ASSETPATH= < "%PATH_OUT%"
 
 if "!ASSETPATH!"=="" (
     echo ERROR: could not resolve in-game path, skipping staging for this file
@@ -254,10 +291,11 @@ if "!ASSETPATH!"=="" (
 
 set "RELPATH=!ASSETPATH:/=\!"
 set "STAGEDEST=%STAGING%\!RELPATH!"
-set "STAGEDESTDIR=!STAGEDEST!\.."
+for %%D in ("!STAGEDEST!") do set "STAGEDESTDIR=%%~dpD"
 
 if not exist "!STAGEDESTDIR!" mkdir "!STAGEDESTDIR!"
 copy /y "%UASSET%" "!STAGEDEST!" > nul
+del "%UASSET%" 2>nul
 
 if "%PAKROOT%"=="" (
     for /f "delims=\" %%R in ("!RELPATH!") do set "PAKROOT=%%R"
