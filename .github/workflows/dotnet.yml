@@ -23,13 +23,13 @@ jobs:
         include-prerelease: true
 
     - name: Restore dependencies
-      run: dotnet restore pfc.csproj
+      run: dotnet restore pfc/pfc.csproj
 
     - name: Build Release
-      run: dotnet build pfc.csproj --configuration Release --no-restore
+      run: dotnet build pfc/pfc.csproj --configuration Release --no-restore
 
     - name: Publish
-      run: dotnet publish pfc.csproj -c Release -o publish --no-build
+      run: dotnet publish pfc/pfc.csproj -c Release -o publish --no-build
 
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
